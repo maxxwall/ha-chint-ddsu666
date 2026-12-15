@@ -1,0 +1,84 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "添加正泰 DDSU666 单相电子式电能表",
+        "description": "请选择电表与 Home Assistant 的连接方式。",
+        "menu_options": {
+          "tcp": "Modbus TCP / 协议网关",
+          "serial_tcp": "串口服务器 (RTU over TCP)",
+          "serial": "本地串口 (RS485)"
+        }
+      },
+      "tcp": {
+        "title": "Modbus TCP 连接",
+        "description": "通过支持 Modbus TCP 的网关或串口服务器接入（网关侧设为 TCP Server，帧格式由网关转换为 Modbus TCP）。",
+        "data": {
+          "name": "设备名称",
+          "host": "网关 IP 地址",
+          "port": "网关端口 (默认 502)",
+          "slave": "电表从站地址 (1-247)"
+        }
+      },
+      "serial_tcp": {
+        "title": "串口服务器连接 (RTU over TCP)",
+        "description": "串口服务器把 RS485 字节原样透传到 TCP（网关需设为 TCP Server + 透明传输，不支持 RFC 2217）。波特率、校验位、停止位由网关自身决定（DDSU666 通常 9600/8/N/1），此处无需设置。",
+        "data": {
+          "name": "设备名称",
+          "host": "串口服务器 IP 地址",
+          "port": "串口服务器端口 (默认 502)",
+          "slave": "电表从站地址 (1-247)"
+        }
+      },
+      "serial": {
+        "title": "本地串口连接 (RS485)",
+        "description": "通过 Home Assistant 主机上的本地串口接入电表。请设置与电表一致的串口参数。",
+        "data": {
+          "name": "设备名称",
+          "device": "串口设备",
+          "baudrate": "波特率",
+          "parity": "校验位",
+          "stopbits": "停止位",
+          "slave": "电表从站地址 (1-247)"
+        }
+      },
+      "reconfigure": {
+        "title": "重新配置连接",
+        "description": "修改当前电表的连接设置。",
+        "data": {
+          "name": "设备名称",
+          "host": "主机地址",
+          "port": "端口",
+          "device": "串口设备",
+          "baudrate": "波特率",
+          "parity": "校验位",
+          "stopbits": "停止位",
+          "slave": "电表从站地址 (1-247)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接电表，请检查接线、地址、波特率与校验位。"
+    },
+    "abort": {
+      "already_configured": "该电表已配置。",
+      "unique_id_mismatch": "该连接对应的不是此电表，请检查连接设置。",
+      "reconfigure_successful": "连接设置已更新。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "修改电表配置",
+        "description": "### ⚠️ 高危操作警告 ⚠️\n\n**1. 轮询时间设置**\n* 若设置过短（如低于 1000ms），可能导致网络拥堵、网关响应超时或无法正常读取数据。\n\n**2. 写寄存器功能码**\n* DDSU666 实测清零/变比写入需用 **功能码 16 (0x10)**，默认已选此项。\n* 若你的电表不响应，可切换到功能码 06 试试。\n\n**3. 实体面板中的危险操作**\n* 在设备实体中修改 **变比**、**波特率** 或执行 **电能清零**，属于向电表写入底层参数。\n* **写错参数极可能导致电表计费错误、通讯彻底断连，甚至损坏通信模块！**\n* 若修改了波特率，必须同步修改**串口网关**内部的波特率设置，否则将彻底失联。请务必谨慎操作！\n\n**4. 时钟实体（可选）**\n* 标准 DDSU666 的 000EH~0010H 为保留地址、无 RTC，默认「自动探测」不会创建设置时钟实体。\n* 带 RTC 的新款电表会被自动识别并出现「设置电表时钟」实体；若探测不到但确认支持，可改为「强制启用」。\n* 编码方式默认 BCD；若写入后时间不变，再切换为十六进制编码重试。",
+        "data": {
+          "scan_interval_ms": "轮询间隔 (毫秒)",
+          "timeout": "请求超时 (秒)",
+          "write_function_code": "写寄存器功能码",
+          "clock_mode": "时钟实体",
+          "clock_encoding": "时钟编码方式"
+        }
+      }
+    }
+  }
+}
