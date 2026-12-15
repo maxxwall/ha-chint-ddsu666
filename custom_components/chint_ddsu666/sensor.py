@@ -19,6 +19,11 @@ SENSOR_TYPES = {
     "power_factor": {"name": "功率因数", "unit": None, "device_class": SensorDeviceClass.POWER_FACTOR, "precision": 3},
     "frequency": {"name": "电网频率", "unit": "Hz", "device_class": SensorDeviceClass.FREQUENCY, "precision": 2},
     "total_energy": {"name": "总有功电能", "unit": "kWh", "device_class": SensorDeviceClass.ENERGY, "state_class": SensorStateClass.TOTAL_INCREASING, "precision": 2},
+    # 编程参数回显（说明书表10 / 表8）：只读展示当前值，写入用对应的 number/select 实体。
+    "software_version": {"name": "软件版本", "unit": None, "device_class": None, "precision": 0},
+    "comm_address": {"name": "通信地址", "unit": None, "device_class": None, "precision": 0},
+    "protocol_code": {"name": "协议模式", "unit": None, "device_class": None, "precision": 0},
+    "switch_out": {"name": "开关量输出", "unit": None, "device_class": None, "precision": 0},
 }
 
 async def async_setup_entry(hass, entry, async_add_entities):

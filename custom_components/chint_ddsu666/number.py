@@ -3,22 +3,31 @@ from homeassistant.components.number import NumberEntity
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.exceptions import HomeAssistantError
-from .const import DOMAIN, REG_URAT, REG_IRAT
+from .const import DOMAIN, REG_URAT, REG_IRAT, REG_ADDR, REG_SWITCH_OUT
 
 _LOGGER = logging.getLogger(__name__)
+
+# key, 名称, 寄存器, 最小, 最大, 步长, 默认值
+CONTROL_NUMBERS = [
+    ("voltage_ratio", "⚠️ 电压变比 (慎改)", REG_URAT, 1.0, 999.9, 0.1, 1.0),
+    ("current_ratio", "⚠️ 电流变比 (慎改)", REG_IRAT, 1, 9999, 1, 1),
+    ("comm_address", "⚠️ 通信地址 (改后需改网关)", REG_ADDR, 1, 247, 1, 1),
+    ("switch_out", "⚠️ 开关量输出 (000DH)", REG_SWITCH_OUT, 0, 255, 1, 0),
+]
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([
-        ChintNumber(coordinator, entry, "voltage_ratio", "⚠️ 电压变比 (慎改)", REG_URAT, 1.0, 999.9, 0.1),
-        ChintNumber(coordinator, entry, "current_ratio", "⚠️ 电流变比 (慎改)", REG_IRAT, 1, 9999, 1)
+        ChintNumber(coordinator, entry, key, name, reg, lo, hi, step, default)
+        for key, name, reg, lo, hi, step, default in CONTROL_NUMBERS
     ])
 
 class ChintNumber(CoordinatorEntity, NumberEntity):
-    def __init__(self, coordinator, entry, key, name, reg_addr, min_v, max_v, step):
+    def __init__(self, coordinator, entry, key, name, reg_addr, min_v, max_v, step, default):
         super().__init__(coordinator)
         self.reg_addr = reg_addr
         self.key = key
+        self._default = default
         self._attr_name = name
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_native_min_value = min_v
@@ -28,27 +37,32 @@ class ChintNumber(CoordinatorEntity, NumberEntity):
 
     @property
     def native_value(self):
-        return self.coordinator.data.get(self.key, 1.0 if self.key == "voltage_ratio" else 1)
+        return self.coordinator.data.get(self.key, self._default)
 
     async def async_set_native_value(self, value: float) -> None:
-        v_ratio = self.coordinator.data.get("voltage_ratio", 1.0)
-        i_ratio = self.coordinator.data.get("current_ratio", 1)
-        
-        if self.key == "voltage_ratio":
-            new_v, new_i = value, i_ratio
-        else:
-            new_v, new_i = v_ratio, int(value)
+        # 电压/电流变比乘积不得超过 1000000（说明书备注 4）
+        if self.key in ("voltage_ratio", "current_ratio"):
+            v_ratio = self.coordinator.data.get("voltage_ratio", 1.0)
+            i_ratio = self.coordinator.data.get("current_ratio", 1)
+            if self.key == "voltage_ratio":
+                new_v, new_i = value, i_ratio
+            else:
+                new_v, new_i = v_ratio, int(value)
+            if (new_v * new_i) > 1000000:
+                raise HomeAssistantError(
+                    f"修改失败：电压变比({new_v}) × 电流变比({new_i}) 超过 1,000,000 上限。"
+                )
 
-        if (new_v * new_i) > 1000000:
-            raise HomeAssistantError(f"修改失败：电压变比({new_v}) × 电流变比({new_i}) 超过了 1,000,000 的上限。")
-
+        # 电压变比带 1 位小数：说明书 1~999.9，寄存器存 value×10
         write_val = int(round(value * 10)) if self.key == "voltage_ratio" else int(value)
 
-        _LOGGER.warning(f"⚠️ 正在修改电表底层参数 [{self._attr_name}] 为 {value}，请确认输入无误！")
+        _LOGGER.warning("⚠️ 正在修改电表底层参数 [%s] 为 %s，请确认输入无误！", self._attr_name, value)
 
         try:
             await self.coordinator.async_write_register(self.reg_addr, write_val)
-            await self.coordinator.async_request_refresh()
+            if self.coordinator.data is not None:
+                self.coordinator.data[self.key] = value
+            self.async_write_ha_state()
         except Exception as err:
-            _LOGGER.error(f"写入变比失败: {err}")
+            _LOGGER.error("写入 %s 失败: %s", self.key, err)
             raise HomeAssistantError(f"写入电表失败: {err}")

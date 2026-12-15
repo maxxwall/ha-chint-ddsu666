@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import asyncio
 import logging
 from typing import Any, override
 
@@ -51,7 +52,12 @@ from .const import (
     LINK_SERIAL,
     LINK_SERIAL_TCP,
     LINK_TCP,
+    MAX_SCAN_INTERVAL_MS,
+    MIN_SCAN_INTERVAL_MS,
     PARITY_OPTIONS,
+    SCAN_INTERVAL_STEP_MS,
+    REG_REV,
+    REG_TOTAL_ENERGY,
     REG_VOLTAGE,
     STOPBITS_OPTIONS,
     WRITE_FUNCTION_OPTIONS,
@@ -60,6 +66,17 @@ from .const import (
 from .helpers import async_close_client, create_client, endpoint_id
 
 _LOGGER = logging.getLogger(__name__)
+
+# 配置探测不像运行期 coordinator 那样持续轮询，首帧易丢失。
+# 与 DDSD1352 方案一致：重试必须覆盖「建立连接」这一步——每轮都 create_client
+# 拿一个全新客户端并重新 connect，绝不复用已经坏掉的连接/socket。
+# 这等价于用户反复点提交，但在一次提交内自动完成，覆盖本地串口 / USB-RS485 /
+# 串口转 TCP（RTU over TCP）/ Modbus TCP 网关的首帧丢失与拒连。
+_PROBE_RETRIES = 3
+_PROBE_RETRY_DELAY = 0.3
+# 候选寄存器：任一个读到有效数据即判定连接成功。
+# 电压 / 电能是 DDSU666 稳定可读的二次侧数据，软件版本作为兜底。
+_PROBE_CANDIDATES = (REG_VOLTAGE, REG_TOTAL_ENERGY, REG_REV)
 
 # SelectSelectorConfig validates options with a list schema in HA 2026.12;
 # a tuple raises at selector construction and prevents the form from opening.
@@ -173,25 +190,58 @@ def _schema_for(link_type: str) -> probatio.Schema:
 
 
 async def _async_probe(hass: Any, data: Mapping[str, Any]) -> None:
-    """Open the link and read one known register to validate the settings."""
-    client = create_client(data)
-    try:
-        if not await client.connect():
-            raise HomeAssistantError("无法建立连接")
-        slave = int(data.get(CONF_SLAVE, DEFAULT_SLAVE))
-        result = await client.read_holding_registers(
-            REG_VOLTAGE, **call_kwargs(slave, count=2)
-        )
-        if result.isError() or len(result.registers) < 2:
-            raise HomeAssistantError("电表未返回有效数据")
-    except HomeAssistantError:
-        raise
-    except Exception as err:  # pylint: disable=broad-exception-caught
-        raise HomeAssistantError(f"探测电表失败: {err}") from err
-    finally:
-        # pyserial 的 socket:// 后端在 close() 里 sleep 0.3s，必须放到 executor，
-        # 否则 HA 会判定为事件循环阻塞调用并抛 RuntimeError（掩盖真实错误）。
-        await async_close_client(hass, client)
+    """Open the link and read a known register to validate the settings.
+
+    重试覆盖「建立连接」：每一轮都用 create_client 新建客户端并重新 connect，
+    而不是在同一个连接上反复读。modbus 客户端连接失败后不会在同一实例内自动
+    重连，旧版只连一次、无重试，网关丢首帧/拒连时就报错，用户只能反复点提交。
+    """
+    slave = int(data.get(CONF_SLAVE, DEFAULT_SLAVE))
+    last_error: Exception | None = None
+
+    for attempt in range(1, _PROBE_RETRIES + 1):
+        client = create_client(data)
+        got_data = False
+        try:
+            if not await client.connect():
+                raise HomeAssistantError("无法建立连接")
+            for address in _PROBE_CANDIDATES:
+                try:
+                    result = await client.read_holding_registers(
+                        address, **call_kwargs(slave, count=2)
+                    )
+                except Exception as err:  # pylint: disable=broad-exception-caught
+                    last_error = err
+                    _LOGGER.debug(
+                        "DDSU666 探测寄存器 0x%04X 失败（第 %d/%d 次）: %s",
+                        address, attempt, _PROBE_RETRIES, err,
+                    )
+                    continue
+                if not result.isError() and len(result.registers) >= 2:
+                    got_data = True
+                    break
+                last_error = HomeAssistantError(f"寄存器 0x{address:04X} 未返回有效数据")
+        except HomeAssistantError as err:
+            last_error = err
+            _LOGGER.debug(
+                "DDSU666 第 %d/%d 次连接探测失败: %s", attempt, _PROBE_RETRIES, err,
+            )
+        except Exception as err:  # pylint: disable=broad-exception-caught
+            last_error = err
+            _LOGGER.debug(
+                "DDSU666 第 %d/%d 次连接探测异常: %s", attempt, _PROBE_RETRIES, err,
+            )
+        finally:
+            # pyserial 的 socket:// 后端在 close() 里 sleep 0.3s，必须放到 executor，
+            # 否则 HA 会判定为事件循环阻塞调用并抛 RuntimeError（掩盖真实错误）。
+            await async_close_client(hass, client)
+
+        if got_data:
+            return
+        if attempt < _PROBE_RETRIES:
+            await asyncio.sleep(_PROBE_RETRY_DELAY)
+
+    raise HomeAssistantError(f"电表未响应探测读取: {last_error}")
 
 
 def _stringify_select_values(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -324,7 +374,10 @@ class ChintDDSU666OptionsFlow(OptionsFlow):
                 ): probatio.All(
                     NumberSelector(
                         NumberSelectorConfig(
-                            mode=NumberSelectorMode.BOX, min=500, max=60000, step=100
+                            mode=NumberSelectorMode.BOX,
+                            min=MIN_SCAN_INTERVAL_MS,
+                            max=MAX_SCAN_INTERVAL_MS,
+                            step=SCAN_INTERVAL_STEP_MS,
                         )
                     ),
                     probatio.Coerce(int),
