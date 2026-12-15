@@ -12,7 +12,7 @@ import logging
 from typing import Any
 
 from homeassistant.components.datetime import DateTimeEntity
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -45,6 +45,9 @@ class ChintClock(CoordinatorEntity, DateTimeEntity):
 
     _attr_name = "设置电表时钟"
     _attr_icon = "mdi:clock-edit"
+    # 写控制：归入配置分类并默认禁用，需要时在实体设置里手动启用。
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
 
     def __init__(self, coordinator, entry) -> None:
         super().__init__(coordinator)

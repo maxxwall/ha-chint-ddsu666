@@ -3,27 +3,28 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorStateClass,
 )
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 
 SENSOR_TYPES = {
     "voltage": {"name": "电压", "unit": "V", "device_class": SensorDeviceClass.VOLTAGE, "precision": 1},
     "current": {"name": "电流", "unit": "A", "device_class": SensorDeviceClass.CURRENT, "precision": 3},
+    "frequency": {"name": "电网频率", "unit": "Hz", "device_class": SensorDeviceClass.FREQUENCY, "precision": 2},
     # kW 保留 4 位小数 = 0.1 W 分辨率，与表显「123.4 W」一致。
     # 3 位小数只能到 1 W，会把 0.1234 kW 截成 0.123 kW（123 W）。
     "power": {"name": "有功功率", "unit": "kW", "device_class": SensorDeviceClass.POWER, "precision": 4},
-    "reactive_power": {"name": "无功功率", "unit": "kvar", "device_class": SensorDeviceClass.REACTIVE_POWER, "precision": 4},
-    "apparent_power": {"name": "视在功率", "unit": "kVA", "device_class": SensorDeviceClass.APPARENT_POWER, "precision": 4},
     # power_factor 的 device_class 只接受「无单位」或「%」；cosφ 不是合法单位。
     "power_factor": {"name": "功率因数", "unit": None, "device_class": SensorDeviceClass.POWER_FACTOR, "precision": 3},
-    "frequency": {"name": "电网频率", "unit": "Hz", "device_class": SensorDeviceClass.FREQUENCY, "precision": 2},
+    "apparent_power": {"name": "视在功率", "unit": "kVA", "device_class": SensorDeviceClass.APPARENT_POWER, "precision": 4},
+    "reactive_power": {"name": "无功功率", "unit": "kvar", "device_class": SensorDeviceClass.REACTIVE_POWER, "precision": 4},
     "total_energy": {"name": "总有功电能", "unit": "kWh", "device_class": SensorDeviceClass.ENERGY, "state_class": SensorStateClass.TOTAL_INCREASING, "precision": 2},
-    # 编程参数回显（说明书表10 / 表8）：只读展示当前值，写入用对应的 number/select 实体。
-    "software_version": {"name": "软件版本", "unit": None, "device_class": None, "precision": 0},
-    "comm_address": {"name": "通信地址", "unit": None, "device_class": None, "precision": 0},
-    "protocol_code": {"name": "协议模式", "unit": None, "device_class": None, "precision": 0},
-    "switch_out": {"name": "开关量输出", "unit": None, "device_class": None, "precision": 0},
+    # 非用电数据（编程参数回显，说明书表10 / 表8）：归入「诊断」分类，
+    # 不再与电压/电流/功率等用电数据混列；默认禁用，需要时在实体设置里手动启用。
+    "software_version": {"name": "软件版本", "unit": None, "device_class": None, "precision": 0, "diagnostic": True},
+    "comm_address": {"name": "通信地址", "unit": None, "device_class": None, "precision": 0, "diagnostic": True},
+    "protocol_code": {"name": "协议模式", "unit": None, "device_class": None, "precision": 0, "diagnostic": True},
+    "switch_out": {"name": "开关量输出", "unit": None, "device_class": None, "precision": 0, "diagnostic": True},
 }
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -42,7 +43,11 @@ class ChintSensor(CoordinatorEntity, SensorEntity):
         if "state_class" in SENSOR_TYPES[sensor_type]:
             self._attr_state_class = SENSOR_TYPES[sensor_type]["state_class"]
         self._attr_suggested_display_precision = SENSOR_TYPES[sensor_type]["precision"]
-        
+        # 非用电数据归入诊断分类并默认禁用，避免与用电数据混列。
+        if SENSOR_TYPES[sensor_type].get("diagnostic"):
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+            self._attr_entity_registry_enabled_default = False
+
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,

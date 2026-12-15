@@ -1,6 +1,6 @@
 import logging
 from homeassistant.components.select import SelectEntity
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, REG_BAUD, REG_PROTOCOL
 
@@ -39,6 +39,9 @@ class ChintSelect(CoordinatorEntity, SelectEntity):
         self._attr_name = name
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_options = list(options.keys())
+        # 高危写控制：归入配置分类并默认禁用，需要时在实体设置里手动启用。
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_entity_registry_enabled_default = False
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
 
     @property

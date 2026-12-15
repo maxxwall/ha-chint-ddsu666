@@ -1,6 +1,6 @@
 import logging
 from homeassistant.components.number import NumberEntity
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.exceptions import HomeAssistantError
 from .const import DOMAIN, REG_URAT, REG_IRAT, REG_ADDR, REG_SWITCH_OUT
@@ -33,6 +33,9 @@ class ChintNumber(CoordinatorEntity, NumberEntity):
         self._attr_native_min_value = min_v
         self._attr_native_max_value = max_v
         self._attr_native_step = step
+        # 高危写控制：归入配置分类并默认禁用，需要时在实体设置里手动启用。
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_entity_registry_enabled_default = False
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
 
     @property
